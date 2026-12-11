@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="pt-PT"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>PTA – GTA do Porto</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#dfe6e4;font-family:system-ui,sans-serif;touch-action:none}
+canvas{display:block}
+#hud{position:fixed;top:8px;left:10px;right:10px;color:#1b2a33;font-size:13px;pointer-events:none;text-shadow:0 0 4px #fff,0 0 4px #fff}
+#hud b{font-size:20px}
+#btn{position:fixed;right:22px;bottom:34px;width:76px;height:76px;border-radius:50%;background:#0b4f8a;color:#fff;font:bold 26px system-ui;border:0;opacity:.88}
+#joy{position:fixed;left:22px;bottom:30px;width:120px;height:120px;border-radius:50%;background:rgba(0,0,0,.12)}
+#knob{position:absolute;left:40px;top:40px;width:40px;height:40px;border-radius:50%;background:rgba(0,0,0,.4)}
+#msg{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-size:18px;background:#dfe6e4;color:#1b2a33;text-align:center;padding:20px}
+</style></head><body>
+<canvas id="c"></canvas>
+<div id="hud"><b>PTA</b> <span id="info"></span></div>
+<div id="joy"><div id="knob"></div></div>
+<button id="btn">E</button>
+<div id="msg">A carregar o Porto...</div>
+<script>
+const cv=document.getElementById('c'),g=cv.getContext('2d');
+const info=document.getElementById('info'),msg=document.getElementById('msg');
+let W,H;function rs(){W=cv.width=innerWidth;H=cv.height=innerHeight}rs();onresize=rs;
+
+// Ponto de partida: Ribeira, Porto. Muda aqui para outro sítio do distrito.
+const LAT=41.1406,LON=-8.6118,RAIO=300;
+const KX=111320*Math.cos(LAT*Math.PI/180),KY=110540;
+const proj=(la,lo)=>[(lo-LON)*KX,-(la-LAT)*KY];
+const RW={motorway:12,trunk:11,primary:10,secondary:9,tertiary:8,residential:7,unclassified:7,living_street:6,service:4,pedestrian:5,footway:2,path:2,steps:2};
+const COR=['#e0a96d','#d98c6b','#e8c97a','#c9b79c','#b5735a','#d9b08c'];
+let roads=[],blds=[],cars=[],real=false;
+
+function mk(p,i){let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;for(const[x,y]of p){x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}return{p,x0,x1,y0,y1,c:COR[i%COR.length]}}
+function inB(b,x,y){if(x<b.x0||x>b.x1||y<b.y0||y>b.y1)return false;let c=false;const p=b.p;for(let i=0,j=p.length-1;i<p.length;j=i++){if((p[i][1]>y)!=(p[j][1]>y)&&x<(p[j][0]-p[i][0])*(y-p[i][1])/(p[j][1]-p[i][1])+p[i][0])c=!c}return c}
+const hit=(x,y)=>blds.some(b=>inB(b,x,y));
+
+const SERVERS=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter','https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+let erro='';
+async function load(){
+  const q=`[out:json][timeout:20];(way["highway"](around:${RAIO},${LAT},${LON});way["building"](around:${RAIO},${LAT},${LON}););out geom;`;
+  for(const s of SERVERS){
+    try{
+      roads=[];blds=[];
+      msg.textContent='A carregar o Porto... ('+new URL(s).hostname+')';
+      const ac=new AbortController();const t=setTimeout(()=>ac.abort(),10000);
+      const r=await fetch(s,{method:'POST',body:'data='+encodeURIComponent(q),signal:ac.signal});
+      const d=await r.json();clearTimeout(t);let i=0;
+      for(const e of d.elements){
+        if(!e.geometry)continue;
+        const p=e.geometry.map(n=>proj(n.lat,n.lon));
+        if(e.tags.building)blds.push(mk(p,i++));
+        else if(RW[e.tags.highway])roads.push({p,w:RW[e.tags.highway]});
+      }
+      real=blds.length>20&&roads.length>5;
+      if(real)break;
+      erro=new URL(s).hostname+': poucos dados';
+    }catch(e){erro=new URL(s).hostname+': '+e.message}
+  }
+  if(!real)fake();
+}
+function fake(){
+  roads=[];blds=[];let k=0;
+  for(let i=-450;i<=450;i+=90){const w=i%180==0?10:7;
+    roads.push({p:[[-450,i],[450,i]],w});roads.push({p:[[i,-450],[i,450]],w});}
+  for(let x=-450;x<450;x+=90)for(let y=-450;y<450;y+=90)
+    for(let a=0;a<2;a++)for(let b=0;b<2;b++){
+      const bx=x+8+a*38,by=y+8+b*38,s=28+(k*7%9);
+      blds.push(mk([[bx,by],[bx+s,by],[bx+s,by+s],[bx,by+s]],k++));
+    }
+}
+
+const P={x:0,y:0,a:0,car:null};
+function start(){
+  let best=null,bd=1e9;
+  for(const r of roads)if(r.w>=6)for(const[x,y]of r.p){const d=Math.hypot(x,y);if(d<bd&&!hit(x,y)){bd=d;best=[x,y]}}
+  if(best){P.x=best[0];P.y=best[1]}
+  const cand=[];
+  for(const r of roads)if(r.w>=6)for(let i=0;i<r.p.length-1;i++){
+    const[x,y]=r.p[i],[x2,y2]=r.p[i+1];
+    if(!hit(x,y)&&Math.hypot(x2-x,y2-y)>8)cand.push({x,y,a:Math.atan2(y2-y,x2-x)});}
+  for(let i=0;i<16&&cand.length;i++){
+    const c=cand.splice(Math.random()*cand.length|0,1)[0];
+    cars.push({x:c.x,y:c.y,a:c.a,v:0,col:['#c62828','#1565c0','#f9a825','#2e7d32','#eeeeee','#6a1b9a'][i%6]});
+  }
+}
+
+const keys={};let jx=0,jy=0;
+onkeydown=e=>{const k=e.key.toLowerCase();keys[k]=1;if(k=='e')act();if(k==' ')e.preventDefault()};
+onkeyup=e=>keys[e.key.toLowerCase()]=0;
+document.getElementById('btn').onclick=act;
+const joy=document.getElementById('joy'),knob=document.getElementById('knob');
+function jm(e){const r=joy.getBoundingClientRect();let dx=(e.clientX-r.left-60)/50,dy=(e.clientY-r.top-60)/50;const m=Math.hypot(dx,dy);if(m>1){dx/=m;dy/=m}jx=dx;jy=dy;knob.style.left=40+dx*40+'px';knob.style.top=40+dy*40+'px'}
+joy.onpointerdown=e=>{joy.setPointerCapture(e.pointerId);jm(e)};
+joy.onpointermove=e=>{if(e.buttons||e.pointerType=='touch')jm(e)};
+joy.onpointerup=joy.onpointercancel=()=>{jx=jy=0;knob.style.left=knob.style.top='40px'};
+
+function act(){
+  if(P.car){
+    const c=P.car;c.v=0;
+    const sx=c.x-Math.sin(c.a)*2.6,sy=c.y+Math.cos(c.a)*2.6;
+    P.x=hit(sx,sy)?c.x:sx;P.y=hit(sx,sy)?c.y:sy;P.car=null;
+  }else{
+    let n=null,nd=4.5;
+    for(const c of cars){const d=Math.hypot(c.x-P.x,c.y-P.y);if(d<nd){nd=d;n=c}}
+    if(n)P.car=n;
+  }
+}
+
+function step(dt){
+  const K=k=>keys[k]?1:0;
+  let ix=K('d')+K('arrowright')-K('a')-K('arrowleft')+jx;
+  let iy=K('s')+K('arrowdown')-K('w')-K('arrowup')+jy;
+  ix=Math.max(-1,Math.min(1,ix));iy=Math.max(-1,Math.min(1,iy));
+  if(!P.car){
+    const m=Math.hypot(ix,iy);
+    if(m>0.05){
+      const s=(keys.shift?9:5)*dt/Math.max(1,m);
+      const nx=P.x+ix*s,ny=P.y+iy*s;
+      if(!hit(nx,P.y))P.x=nx;
+      if(!hit(P.x,ny))P.y=ny;
+      P.a=Math.atan2(iy,ix);
+    }
+  }else{
+    const c=P.car,th=-iy;
+    c.v+=th*(th>0?16:22)*dt;
+    c.v*=1-0.5*dt;
+    if(keys[' '])c.v*=1-3*dt;
+    c.v=Math.max(-8,Math.min(28,c.v));
+    c.a+=ix*2*dt*Math.max(-1,Math.min(1,c.v/6));
+    P.x=c.x;P.y=c.y;
+  }
+  for(const c of cars){
+    if(c!==P.car)c.v*=1-2*dt;
+    const nx=c.x+Math.cos(c.a)*c.v*dt,ny=c.y+Math.sin(c.a)*c.v*dt;
+    const f=c.v>=0?2.2:-2.2;
+    if(hit(nx+Math.cos(c.a)*f,ny+Math.sin(c.a)*f)||hit(nx,ny))c.v*=-0.3;
+    else{c.x=nx;c.y=ny}
+  }
+  if(P.car){P.x=P.car.x;P.y=P.car.y}
+}
+
+let zoom=8;
+function draw(){
+  const target=(P.car?Math.min(W,H)/130:Math.min(W,H)/80);
+  zoom+=(target-zoom)*0.05;
+  g.fillStyle='#dfe6e4';g.fillRect(0,0,W,H);
+  g.save();g.translate(W/2,H/2);g.scale(zoom,zoom);g.translate(-P.x,-P.y);
+  g.lineCap=g.lineJoin='round';
+  const line=(p)=>{g.beginPath();g.moveTo(p[0][0],p[0][1]);for(let i=1;i<p.length;i++)g.lineTo(p[i][0],p[i][1]);g.stroke()};
+  for(const r of roads){g.strokeStyle=r.w<=2?'#cfc6b4':'#a9a294';g.lineWidth=r.w+(r.w<=2?0:1.4);line(r.p)}
+  for(const r of roads){g.strokeStyle=r.w<=2?'#e6dfd0':'#f7f4ec';g.lineWidth=r.w;line(r.p)}
+  for(const b of blds){
+    if(Math.abs(b.x0-P.x)>W/zoom&&Math.abs(b.x1-P.x)>W/zoom)continue;
+    g.beginPath();g.moveTo(b.p[0][0],b.p[0][1]);for(let i=1;i<b.p.length;i++)g.lineTo(b.p[i][0],b.p[i][1]);g.closePath();
+    g.fillStyle=b.c;g.fill();g.strokeStyle='#7a5a44';g.lineWidth=0.5;g.stroke();
+  }
+  for(const c of cars){
+    g.save();g.translate(c.x,c.y);g.rotate(c.a);
+    g.fillStyle=c.col;g.fillRect(-2.1,-0.95,4.2,1.9);
+    g.fillStyle='#223';g.fillRect(0.3,-0.8,1.2,1.6);
+    g.strokeStyle='#000';g.lineWidth=0.15;g.strokeRect(-2.1,-0.95,4.2,1.9);
+    g.restore();
+  }
+  if(!P.car){
+    g.save();g.translate(P.x,P.y);g.rotate(P.a);
+    g.fillStyle='#0b4f8a';g.beginPath();g.arc(0,0,0.7,0,7);g.fill();
+    g.fillStyle='#fff';g.fillRect(0.3,-0.15,0.6,0.3);
+    g.restore();
+  }
+  g.restore();
+}
+
+let last=0;
+function loop(t){const dt=Math.min(0.05,(t-last)/1000||0);last=t;step(dt);draw();requestAnimationFrame(loop)}
+load().then(()=>{
+  start();msg.remove();
+  info.textContent=real?'· Ribeira, Porto · mapa real © OpenStreetMap':'· mapa de teste ('+erro+')';
+  info.textContent+=' · WASD anda · Shift corre · E entra/sai do carro · Espaço trava';
+  requestAnimationFrame(loop);
+}).catch(e=>{msg.style.display='flex';msg.textContent='Erro: '+e.message});
+</script>
+</body></html>

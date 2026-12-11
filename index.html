@@ -38,6 +38,16 @@ const SERVERS=['https://overpass-api.de/api/interpreter','https://overpass.kumi.
 let erro='';
 async function load(){
   const q=`[out:json][timeout:20];(way["highway"](around:${RAIO},${LAT},${LON});way["building"](around:${RAIO},${LAT},${LON}););out geom;`;
+  try{
+    const r0=await fetch('./map.json');
+    if(r0.ok){
+      const j=await r0.json();
+      roads=j.roads.map(r=>({p:r.p,w:r.w}));
+      blds=j.blds.map((p,i)=>mk(p,i));
+      real=blds.length>20&&roads.length>5;
+      if(real)return;
+    }
+  }catch(e){erro='map.json: '+e.message}
   for(const s of SERVERS){
     try{
       roads=[];blds=[];
@@ -146,11 +156,13 @@ function draw(){
   g.fillStyle='#dfe6e4';g.fillRect(0,0,W,H);
   g.save();g.translate(W/2,H/2);g.scale(zoom,zoom);g.translate(-P.x,-P.y);
   g.lineCap=g.lineJoin='round';
+  const vw=W/zoom/2+15,vh=H/zoom/2+15;
+  const vis=o=>!(o.x1<P.x-vw||o.x0>P.x+vw||o.y1<P.y-vh||o.y0>P.y+vh);
   const line=(p)=>{g.beginPath();g.moveTo(p[0][0],p[0][1]);for(let i=1;i<p.length;i++)g.lineTo(p[i][0],p[i][1]);g.stroke()};
-  for(const r of roads){g.strokeStyle=r.w<=2?'#cfc6b4':'#a9a294';g.lineWidth=r.w+(r.w<=2?0:1.4);line(r.p)}
-  for(const r of roads){g.strokeStyle=r.w<=2?'#e6dfd0':'#f7f4ec';g.lineWidth=r.w;line(r.p)}
+  for(const r of roads){if(!vis(r))continue;g.strokeStyle=r.w<=2?'#cfc6b4':'#a9a294';g.lineWidth=r.w+(r.w<=2?0:1.4);line(r.p)}
+  for(const r of roads){if(!vis(r))continue;g.strokeStyle=r.w<=2?'#e6dfd0':'#f7f4ec';g.lineWidth=r.w;line(r.p)}
   for(const b of blds){
-    if(Math.abs(b.x0-P.x)>W/zoom&&Math.abs(b.x1-P.x)>W/zoom)continue;
+    if(!vis(b))continue;
     g.beginPath();g.moveTo(b.p[0][0],b.p[0][1]);for(let i=1;i<b.p.length;i++)g.lineTo(b.p[i][0],b.p[i][1]);g.closePath();
     g.fillStyle=b.c;g.fill();g.strokeStyle='#7a5a44';g.lineWidth=0.5;g.stroke();
   }
@@ -173,6 +185,7 @@ function draw(){
 let last=0;
 function loop(t){const dt=Math.min(0.05,(t-last)/1000||0);last=t;step(dt);draw();requestAnimationFrame(loop)}
 load().then(()=>{
+  for(const r of roads){let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;for(const[x,y]of r.p){x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}r.x0=x0;r.x1=x1;r.y0=y0;r.y1=y1}
   start();msg.remove();
   info.textContent=real?'· Ribeira, Porto · mapa real © OpenStreetMap':'· mapa de teste ('+erro+')';
   info.textContent+=' · WASD anda · Shift corre · E entra/sai do carro · Espaço trava';
